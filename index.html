@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#f7f5ef" />
+  <meta name="description" content="A personal cloud cookbook for saving recipes." />
+  <title>Gather — My Recipe Book</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="toast" class="toast" role="status"></div>
+  <main id="authScreen" class="auth-wrap">
+    <section class="auth-card">
+      <div class="brand-mark">g.</div>
+      <p class="eyebrow">YOUR PERSONAL COOKBOOK</p>
+      <h1>A little place<br>for good food.</h1>
+      <p class="muted">Sign in to keep your recipes saved safely in your own cloud cookbook.</p>
+      <form id="authForm" class="stack">
+        <label>Email address<input id="authEmail" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+        <label>Password<input id="authPassword" type="password" autocomplete="current-password" minlength="6" required placeholder="At least 6 characters"></label>
+        <button id="authSubmit" class="button primary full" type="submit">Sign in</button>
+      </form>
+      <button id="toggleAuth" class="text-button">New here? Create your personal account</button>
+      <p class="tiny muted">Personal use · Free Supabase tier · No subscription in this app</p>
+    </section>
+  </main>
+
+  <div id="appScreen" class="app-shell hidden">
+    <aside class="sidebar">
+      <a class="brand" href="#"><span class="brand-mark small">g.</span><span>gather<span class="brand-dot">.</span></span></a>
+      <div class="side-label">YOUR KITCHEN</div>
+      <button class="nav-item active" data-view="all"><span>▦</span> All recipes <b id="allCount">0</b></button>
+      <button class="nav-item" data-view="favorites"><span>♡</span> Favorites</button>
+      <div class="side-label category-label">COLLECTIONS</div>
+      <div id="categoryNav"></div>
+      <button id="addCategory" class="nav-item add-category">＋ Add a collection</button>
+      <div class="sidebar-bottom">
+        <div class="cloud-note"><span class="cloud-dot"></span><span>Synced to your cloud</span></div>
+        <button id="signOut" class="text-button signout">Sign out</button>
+      </div>
+    </aside>
+
+    <section class="main-area">
+      <header class="topbar"><div class="mobile-brand"><span class="brand-mark small">g.</span> gather.</div><div class="top-actions"><span id="userEmail" class="user-email"></span><button id="mobileSignOut" class="icon-button" title="Sign out">↗</button></div></header>
+      <div class="content">
+        <section id="homeView">
+          <div class="welcome-row"><div><p class="eyebrow" id="dateLine">YOUR RECIPE COLLECTION</p><h2 id="viewTitle">Your recipe book<span class="period">.</span></h2><p class="muted" id="viewSubtitle">All the things you can't wait to cook again.</p></div><button id="openAdd" class="button primary">＋ Add a recipe</button></div>
+          <div class="toolbar"><div class="searchbox"><span>⌕</span><input id="searchInput" type="search" placeholder="Search recipes or ingredients..."></div><select id="sortSelect" aria-label="Sort recipes"><option value="newest">Recently added</option><option value="az">Name A–Z</option><option value="oldest">Oldest first</option></select></div>
+          <div id="recipeGrid" class="recipe-grid"></div>
+          <div id="emptyState" class="empty-state hidden"><div class="empty-illustration">🥑</div><h3>Your cookbook is waiting.</h3><p class="muted">Save your first recipe from TikTok or add one by hand.</p><button class="button primary" id="emptyAdd">Add your first recipe</button></div>
+        </section>
+
+        <section id="editorView" class="editor-view hidden">
+          <button id="backHome" class="back-link">← Back to my recipes</button>
+          <div class="editor-heading"><p class="eyebrow">ADD SOMETHING DELICIOUS</p><h2 id="editorTitle">Save a recipe<span class="period">.</span></h2><p class="muted">Paste a TikTok link and Gather will try to read the video, including what is said and shown on screen.</p></div>
+          <div class="editor-layout">
+            <div class="editor-main">
+              <div class="panel import-panel"><div class="panel-title"><span class="step-number">1</span><div><h3>Bring in a recipe</h3><p class="muted">Start with a TikTok link or paste recipe text.</p></div></div>
+                <label>TikTok video link <span class="optional">PASTE LINK HERE</span><input id="sourceUrl" type="url" placeholder="https://www.tiktok.com/@creator/video/..."></label>
+                <button id="importTikTok" class="button primary" type="button">✦ Import recipe from TikTok</button>
+                <p id="importStatus" class="helper" aria-live="polite">Gather will analyze the video’s spoken words and visible steps. Imports use your limited free transcription credits.</p>
+                <label>What Gather found <span class="optional">EDITABLE</span><textarea id="sourceText" rows="5" placeholder="The transcript and video notes will appear here after import. You can edit them before organizing the recipe..."></textarea></label>
+                <button id="parseText" class="button soft">✦ Organize text into recipe fields</button>
+                <p class="helper">Review every ingredient, amount, and cooking time before saving. Some private, deleted, region-restricted, or unsupported videos may not import.</p>
+              </div>
+              <div class="panel"><div class="panel-title"><span class="step-number">2</span><div><h3>Recipe details</h3><p class="muted">Check the details before saving.</p></div></div>
+                <div class="form-grid"><label class="span-2">Recipe name<input id="recipeName" required placeholder="e.g. Creamy Tuscan Chicken"></label>
+                  <label>Collection<select id="recipeCategory"><option>Other</option><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Dessert</option><option>Snacks</option><option>Drinks</option></select></label>
+                  <label>Prep time<input id="prepTime" placeholder="15 min"></label>
+                  <label>Cook time<input id="cookTime" placeholder="30 min"></label>
+                  <label>Servings<input id="servings" placeholder="4 servings"></label>
+                  <label class="span-2">Ingredients<textarea id="ingredients" rows="6" placeholder="2 cups flour&#10;1 egg&#10;1 cup milk"></textarea></label>
+                  <label class="span-2">Instructions<textarea id="instructions" rows="7" placeholder="1. Mix the dry ingredients...&#10;2. Add the wet ingredients..."></textarea></label>
+                  <label class="span-2">Personal notes <span class="optional">OPTIONAL</span><textarea id="notes" rows="3" placeholder="Changes to try next time, who loved it..."></textarea></label>
+                  <div class="span-2 photo-upload-area">
+                    <label>Recipe picture <span class="optional">OPTIONAL</span><input id="imageFile" type="file" accept="image/*"></label>
+                    <p class="helper">Choose a photo from your phone or computer. You can replace it whenever you edit the recipe. You can also paste an image URL below.</p>
+                    <img id="imagePreview" class="image-preview hidden" alt="Recipe picture preview">
+                    <button id="removeImage" class="text-button hidden" type="button">Remove picture</button>
+                    <label>Or use an image URL <span class="optional">OPTIONAL</span><input id="imageUrl" type="url" placeholder="https://..."></label>
+                  </div>
+                </div>
+                <div class="editor-actions"><button id="cancelEdit" class="button ghost">Cancel</button><button id="saveRecipe" class="button primary">Save to my cookbook</button></div>
+              </div>
+            </div>
+            <aside class="tip-card"><div class="tip-icon">✦</div><h3>A little tip</h3><p>Paste a public TikTok recipe link and choose Import. Gather will use the video’s audio and visible content to draft the recipe. Check quantities and cooking times before saving.</p><div class="tip-divider"></div><p class="tiny muted">Your recipes are private to your signed-in account.</p></aside>
+          </div>
+        </section>
+
+        <section id="detailView" class="detail-view hidden"></section>
+      </div>
+    </section>
+  </div>
+  <div id="modalBackdrop" class="modal-backdrop hidden"><div class="modal"><button id="closeModal" class="modal-close">×</button><h3 id="modalTitle">New collection</h3><p class="muted">Give your collection a name.</p><input id="categoryName" placeholder="e.g. Family favorites"><div class="modal-actions"><button id="cancelModal" class="button ghost">Cancel</button><button id="saveCategory" class="button primary">Create collection</button></div></div></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const configReady = window.SUPABASE_URL && window.SUPABASE_ANON_KEY && !window.SUPABASE_URL.includes('YOUR_') && !window.SUPABASE_ANON_KEY.includes('YOUR_');
+  let supabase = null, user = null, recipes = [], activeView = 'all', activeCategory = null, editingId = null, isSignUp = false;
+  const defaultCategories = ['Breakfast','Lunch','Dinner','Dessert','Snacks','Drinks','Other'];
+  let customCategories = [];
+  let measurementSystem = 'us';
+  let selectedImageData = ''; 
+
+  function toast(message) { const el=$('toast'); el.textContent=message; el.classList.add('show'); clearTimeout(toast.timer); toast.timer=setTimeout(()=>el.classList.remove('show'),3200); }
+  function showScreen(which) { $('authScreen').classList.toggle('hidden',which!=='auth'); $('appScreen').classList.toggle('hidden',which!=='app'); }
+  function escapeHtml(s='') { return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function safeUrl(value='') { const v=String(value||'').trim(); if(/^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(v)) return v; try { const u=new URL(v); return ['http:','https:'].includes(u.protocol)?u.href:''; } catch { return ''; } }
+  function init() {
+    if (!configReady) { showScreen('auth'); $('authSubmit').disabled=true; $('authSubmit').textContent='Set up Supabase first'; $('toggleAuth').classList.add('hidden'); toast('Open the README and add your Supabase project details to config.js.'); return; }
+    if (!window.supabase) { toast('Could not load the Supabase library. Check your internet connection.'); return; }
+    supabase=window.supabase.createClient(window.SUPABASE_URL,window.SUPABASE_ANON_KEY);
+    supabase.auth.getSession().then(({data})=>{ if(data.session) enterApp(data.session.user); else showScreen('auth'); });
+    supabase.auth.onAuthStateChange((_event,session)=>{ if(session) enterApp(session.user); else { user=null; showScreen('auth'); } });
+    bindEvents();
+  }
+  function bindEvents() {
+    $('authForm').addEventListener('submit',authSubmit);
+    $('toggleAuth').addEventListener('click',()=>{isSignUp=!isSignUp;$('authSubmit').textContent=isSignUp?'Create account':'Sign in';$('toggleAuth').textContent=isSignUp?'Already have an account? Sign in':'New here? Create your personal account';});
+    $('signOut').addEventListener('click',signOut); $('mobileSignOut').addEventListener('click',signOut);
+    $('openAdd').addEventListener('click',()=>openEditor()); $('emptyAdd').addEventListener('click',()=>openEditor());
+    $('backHome').addEventListener('click',showHome); $('cancelEdit').addEventListener('click',showHome);
+    $('saveRecipe').addEventListener('click',saveRecipe); $('parseText').addEventListener('click',parsePastedText); $('importTikTok').addEventListener('click',importTikTokRecipe);
+    $('imageFile').addEventListener('change',handleImageFile); $('imageUrl').addEventListener('input',()=>{ if($('imageUrl').value.trim()){ selectedImageData=''; $('imagePreview').classList.add('hidden'); $('removeImage').classList.add('hidden'); $('imageFile').value=''; }}); $('removeImage').addEventListener('click',clearImage);
+    $('searchInput').addEventListener('input',renderRecipes); $('sortSelect').addEventListener('change',renderRecipes);
+    document.querySelectorAll('.nav-item[data-view]').forEach(b=>b.addEventListener('click',()=>{activeView=b.dataset.view;activeCategory=null;showHome();}));
+    $('addCategory').addEventListener('click',()=>{$('categoryName').value='';$('modalBackdrop').classList.remove('hidden');});
+    $('closeModal').addEventListener('click',closeModal); $('cancelModal').addEventListener('click',closeModal); $('saveCategory').addEventListener('click',saveCategory);
+  }
+  async function authSubmit(e) { e.preventDefault(); const email=$('authEmail').value.trim(),password=$('authPassword').value; $('authSubmit').disabled=true; try { const result=isSignUp?await supabase.auth.signUp({email,password}):await supabase.auth.signInWithPassword({email,password}); if(result.error) throw result.error; if(isSignUp && !result.data.session) toast('Account created. Check your email to confirm, then sign in.'); else if(result.data.user) enterApp(result.data.user); } catch(err){toast(err.message||'Could not authenticate.');} finally{$('authSubmit').disabled=false;} }
+  async function signOut(){await supabase.auth.signOut();}
+  async function enterApp(currentUser){user=currentUser;showScreen('app');$('userEmail').textContent=user.email||'My cookbook';await loadRecipes();renderCategoryNav();showHome();}
+  async function loadRecipes(){const {data,error}=await supabase.from('recipes').select('*').order('created_at',{ascending:false});if(error){toast('Could not load recipes: '+error.message);return;}recipes=data||[];$('allCount').textContent=recipes.length;renderRecipes();}
+  function renderCategoryNav(){const cats=[...new Set([...defaultCategories,...customCategories,...recipes.map(r=>r.category).filter(Boolean)])];$('categoryNav').innerHTML=cats.map(c=>`<button class="nav-item ${activeCategory===c?'active':''}" data-category="${escapeHtml(c)}"><span>·</span>${escapeHtml(c)}</button>`).join('');$('categoryNav').querySelectorAll('[data-category]').forEach(b=>b.addEventListener('click',()=>{activeCategory=b.dataset.category;activeView='category';showHome();}));}
+  function showHome(){ $('homeView').classList.remove('hidden');$('editorView').classList.add('hidden');$('detailView').classList.add('hidden'); $('viewTitle').textContent=activeView==='favorites'?'Your favorites':activeCategory||'Your recipe book';$('viewSubtitle').textContent=activeView==='favorites'?'The recipes you love most.':activeCategory?`Recipes in ${activeCategory}.`:'All the things you can’t wait to cook again.';document.querySelectorAll('.nav-item[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===activeView));renderCategoryNav();renderRecipes();}
+  function renderRecipes(){if(!$('recipeGrid'))return;let list=[...recipes];if(activeView==='favorites')list=list.filter(r=>r.is_favorite);if(activeCategory)list=list.filter(r=>r.category===activeCategory);const q=$('searchInput').value.toLowerCase().trim();if(q)list=list.filter(r=>[r.name,r.category,r.ingredients,r.notes].join(' ').toLowerCase().includes(q));const sort=$('sortSelect').value;if(sort==='az')list.sort((a,b)=>a.name.localeCompare(b.name));if(sort==='oldest')list.sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));$('recipeGrid').innerHTML=list.map(r=>{const img=safeUrl(r.image_url);return `<article class="recipe-card" data-id="${r.id}"><div class="recipe-photo">${img?`<img src="${escapeHtml(img)}" alt="${escapeHtml(r.name)}" loading="lazy" onerror="this.remove()">`:'<span class="photo-placeholder">🍽️</span>'}<button class="favorite-toggle ${r.is_favorite?'on':''}" data-fav="${r.id}" title="Toggle favorite">${r.is_favorite?'♥':'♡'}</button></div><div class="recipe-info"><div class="recipe-category">${escapeHtml(r.category||'Other')}</div><h3>${escapeHtml(r.name)}</h3><div class="recipe-meta"><span>◷ ${escapeHtml(r.prep_time||'Time not set')}</span><span>♨ ${escapeHtml(r.cook_time||'')}</span></div></div></article>`;}).join('');$('emptyState').classList.toggle('hidden',list.length>0);$('recipeGrid').classList.toggle('hidden',list.length===0);$('recipeGrid').querySelectorAll('.recipe-card').forEach(card=>card.addEventListener('click',()=>showDetail(card.dataset.id)));$('recipeGrid').querySelectorAll('[data-fav]').forEach(btn=>btn.addEventListener('click',e=>{e.stopPropagation();toggleFavorite(btn.dataset.fav);}));$('allCount').textContent=recipes.length;}
+  function openEditor(recipe=null){editingId=recipe?.id||null;selectedImageData='';$('editorTitle').innerHTML=recipe?'Edit recipe<span class="period">.</span>':'Save a recipe<span class="period">.</span>';const fields={sourceUrl:recipe?.source_url,sourceText:'',recipeName:recipe?.name,recipeCategory:recipe?.category||'Other',prepTime:recipe?.prep_time,cookTime:recipe?.cook_time,servings:recipe?.servings,ingredients:recipe?.ingredients,instructions:recipe?.instructions,notes:recipe?.notes,imageUrl:recipe?.image_url};Object.entries(fields).forEach(([id,val])=>$(id).value=val||''); $('imageFile').value=''; if(String(recipe?.image_url||'').startsWith('data:image/')){selectedImageData=recipe.image_url;$('imagePreview').src=selectedImageData;$('imagePreview').classList.remove('hidden');$('removeImage').classList.remove('hidden');$('imageUrl').value='';}else{$('imagePreview').classList.add('hidden');$('removeImage').classList.add('hidden');} $('homeView').classList.add('hidden');$('detailView').classList.add('hidden');$('editorView').classList.remove('hidden');window.scrollTo(0,0);}
+  function clearImage(){selectedImageData='';$('imageFile').value='';$('imageUrl').value='';$('imagePreview').removeAttribute('src');$('imagePreview').classList.add('hidden');$('removeImage').classList.add('hidden');}
+  function handleImageFile(e){const file=e.target.files?.[0];if(!file)return;if(!file.type.startsWith('image/')){toast('Please choose an image file.');e.target.value='';return;}if(file.size>12*1024*1024){toast('That photo is too large. Choose one under 12 MB.');e.target.value='';return;}const reader=new FileReader();reader.onload=()=>{const img=new Image();img.onload=()=>{const max=1200,scale=Math.min(1,max/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0,canvas.width,canvas.height);let quality=.78,data=canvas.toDataURL('image/jpeg',quality);while(data.length>420000&&quality>.35){quality-=.08;data=canvas.toDataURL('image/jpeg',quality);}if(data.length>420000){toast('This photo is still too large. Please choose a smaller picture.');e.target.value='';return;}selectedImageData=data;$('imageUrl').value='';$('imagePreview').src=data;$('imagePreview').classList.remove('hidden');$('removeImage').classList.remove('hidden');toast('Picture added. It will save with your recipe.');};img.onerror=()=>toast('Could not open that image. Try another one.');img.src=reader.result;};reader.onerror=()=>toast('Could not read that picture.');reader.readAsDataURL(file);}
+  function setImportStatus(message, isError=false){const el=$('importStatus');if(el){el.textContent=message;el.style.color=isError?'#a33':'#777f70';}}
+  function asText(value){if(Array.isArray(value))return value.map((x,i)=>`${i+1}. ${String(x)}`).join('\n');return typeof value==='string'?value:'';}
+  function findRecipeObject(answer){
+    if(answer && typeof answer==='object')return answer;
+    if(typeof answer!=='string')return null;
+    const cleaned=answer.replace(/```(?:json)?/gi,'').trim();
+    try{return JSON.parse(cleaned);}catch{}
+    const first=cleaned.indexOf('{'),last=cleaned.lastIndexOf('}');
+    if(first>=0&&last>first){try{return JSON.parse(cleaned.slice(first,last+1));}catch{}}
+    return null;
+  }
+  async function importTikTokRecipe(){
+    const url=$('sourceUrl').value.trim();
+    if(!url){toast('Paste a TikTok video link first.');$('sourceUrl').focus();return;}
+    let parsed;try{parsed=new URL(url);}catch{toast('That does not look like a valid link.');return;}
+    if(!['tiktok.com','www.tiktok.com','vm.tiktok.com','vt.tiktok.com','m.tiktok.com'].includes(parsed.hostname.toLowerCase())){toast('Please paste a TikTok video link.');return;}
+    const button=$('importTikTok');button.disabled=true;button.textContent='Analyzing TikTok…';setImportStatus('Gather is reading the video. This can take a minute.');
+    try{
+      const {data,error}=await supabase.functions.invoke('gather-tiktok-import',{body:{url}});
+      if(error)throw new Error(error.message||'The import service could not be reached.');
+      if(!data||data.error)throw new Error(data?.error||'TikTok could not be analyzed.');
+      const transcript=String(data.transcript||'').trim(),shown=String(data.shown||'').trim(),answer=data.answer||'';
+      const raw=[data.title?`Video title: ${data.title}`:'',shown?`What appears on screen:\n${shown}`:'',transcript?`What is said in the video:\n${transcript}`:'',typeof answer==='string'?`Recipe extraction:\n${answer}`:''].filter(Boolean).join('\n\n');
+      $('sourceText').value=raw;
+      const recipe=findRecipeObject(answer);
+      if(recipe){
+        const name=recipe.recipe_name||recipe.name||data.title;
+        if(name)$('recipeName').value=String(name).slice(0,120);
+        const ingredients=asText(recipe.ingredients);
+        const instructions=asText(recipe.instructions||recipe.steps);
+        if(ingredients)$('ingredients').value=ingredients;
+        if(instructions)$('instructions').value=instructions;
+        if(recipe.prep_time)$('prepTime').value=String(recipe.prep_time);
+        if(recipe.cook_time)$('cookTime').value=String(recipe.cook_time);
+        if(recipe.servings)$('servings').value=String(recipe.servings);
+        if(recipe.notes)$('notes').value=String(recipe.notes);
+      }
+      const hasRecipe=$('ingredients').value.trim()||$('instructions').value.trim();
+      if(!hasRecipe){setImportStatus('Gather received video information, but could not confidently separate a recipe. The transcript and video notes are shown below; use Organize text or fill the fields in yourself.',true);}
+      else{setImportStatus('TikTok import finished. Check the recipe name, every ingredient amount, and all steps before saving.');toast('Recipe draft imported. Please review it.');}
+    }catch(err){
+      const message=err.message||'Import failed.';
+      setImportStatus(message+' Your recipe has not been saved.',true);
+      toast('TikTok import failed: '+message);
+    }finally{button.disabled=false;button.textContent='✦ Import recipe from TikTok';}
+  }
+  function parsePastedText(){const raw=$('sourceText').value.trim();if(!raw){toast('Paste the recipe caption or transcript first.');return;}const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);let name=lines[0].replace(/^[#\s]+/,'').slice(0,90);if(name && !$('recipeName').value)$('recipeName').value=name;const ingredientWords=/\b(ingredients?|you will need|what you need)\b/i;const instructionWords=/\b(instructions?|directions?|method|steps?|how to make)\b/i;let section='other',ingredients=[],instructions=[],other=[];for(const line of lines.slice(name===lines[0]?1:0)){if(ingredientWords.test(line)){section='ingredients';continue;}if(instructionWords.test(line)){section='instructions';continue;}if(section==='ingredients')ingredients.push(line.replace(/^[-•*\d.)\s]+/,'').trim());else if(section==='instructions')instructions.push(line.replace(/^[-•*\d.)\s]+/,'').trim());else other.push(line);}if(ingredients.length)$('ingredients').value=ingredients.join('\n');if(instructions.length)$('instructions').value=instructions.map((x,i)=>`${i+1}. ${x}`).join('\n');if(!ingredients.length&&!instructions.length){const chunks=raw.split(/\n(?=(?:step\s*\d+|\d+[.)]|instructions?:|directions?:))/i);$('instructions').value=chunks.length>1?chunks.slice(1).join('\n'):$('instructions').value;$('ingredients').value=$('ingredients').value||other.join('\n');}toast('Text organized where recognizable. Review every field before saving.');}
+  async function saveRecipe(){const name=$('recipeName').value.trim();if(!name){toast('Please enter a recipe name.');$('recipeName').focus();return;}const payload={user_id:user.id,name,category:$('recipeCategory').value||'Other',prep_time:$('prepTime').value.trim(),cook_time:$('cookTime').value.trim(),servings:$('servings').value.trim(),ingredients:$('ingredients').value.trim(),instructions:$('instructions').value.trim(),notes:$('notes').value.trim(),source_url:safeUrl($('sourceUrl').value.trim()),image_url:selectedImageData||safeUrl($('imageUrl').value.trim())||(editingId?recipes.find(r=>r.id===editingId)?.image_url||'':''),updated_at:new Date().toISOString()};$('saveRecipe').disabled=true;try{let result=editingId?await supabase.from('recipes').update(payload).eq('id',editingId).select().single():await supabase.from('recipes').insert(payload).select().single();if(result.error)throw result.error;toast(editingId?'Recipe updated!':'Recipe saved to your cloud cookbook!');await loadRecipes();activeView='all';activeCategory=null;showHome();}catch(err){toast('Could not save recipe: '+err.message);}finally{$('saveRecipe').disabled=false;}}
+  async function toggleFavorite(id){const r=recipes.find(x=>x.id===id);if(!r)return;const {error}=await supabase.from('recipes').update({is_favorite:!r.is_favorite}).eq('id',id);if(error){toast(error.message);return;}r.is_favorite=!r.is_favorite;renderRecipes();}
+  function parseQuantity(value){
+    const m=value.match(/^(\s*)(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)(?=\s|$)/);
+    if(!m)return null;
+    let n=0; const raw=m[2].trim();
+    if(raw.includes(' ')){const [whole,frac]=raw.split(/\s+/);const [a,b]=frac.split('/').map(Number);if(!b)return null;n=Number(whole)+a/b;}
+    else if(raw.includes('/')){const [a,b]=raw.split('/').map(Number);if(!b)return null;n=a/b;}
+    else n=Number(raw);
+    return {prefix:m[1],raw,value:n,rest:value.slice(m[0].length)};
+  }
+  function formatQuantity(n){
+    if(!Number.isFinite(n))return String(n);
+    const rounded=Math.round(n*100)/100;
+    const common=[ [1/8,'1/8'],[1/4,'1/4'],[1/3,'1/3'],[3/8,'3/8'],[1/2,'1/2'],[5/8,'5/8'],[2/3,'2/3'],[3/4,'3/4'],[7/8,'7/8'] ];
+    const whole=Math.floor(rounded),frac=rounded-whole;
+    const nearest=common.find(([v])=>Math.abs(v-frac)<0.025);
+    if(nearest)return whole?`${whole} ${nearest[1]}`:nearest[1];
+    return String(rounded).replace(/\.0+$/,'');
+  }
+  function scaledIngredient(line,ratio){
+    const q=parseQuantity(line);if(!q)return line;
+    return `${q.prefix}${formatQuantity(q.value*ratio)}${q.rest}`;
+  }
+  function quantityValue(raw){raw=String(raw).trim();const m=raw.match(/^(\d+)\s+(\d+)\/(\d+)$/);if(m)return +m[1]+(+m[2])/(+m[3]);const f=raw.match(/^(\d+)\/(\d+)$/);if(f)return (+f[1])/(+f[2]);const n=Number(raw);return Number.isFinite(n)?n:null;}
+  function niceNumber(n){if(!Number.isFinite(n))return '';if(n>=100)return String(Math.round(n));if(n>=10)return String(Math.round(n*10)/10);const w=Math.floor(n),f=n-w,opts=[[0,1],[1,8],[1,4],[1,3],[3,8],[1,2],[5,8],[2,3],[3,4],[7,8],[1,1]];let best=opts[0],d=Infinity;for(const o of opts){const x=Math.abs(f-o[0]/o[1]);if(x<d){d=x;best=o;}}if(d<.035){if(best[0]===1&&best[1]===1)return String(w+1);return (w?w+' ':'')+(best[0]?best[0]+'/'+best[1]:'');}return String(Math.round(n*100)/100);}
+  const densityGramsPerCup=[[/flour|all-purpose|plain flour|bread flour/i,120],[/granulated sugar|white sugar/i,200],[/brown sugar/i,220],[/powdered sugar|icing sugar/i,120],[/cocoa/i,85],[/butter/i,227],[/rolled oats|oats/i,90],[/honey/i,340],[/rice/i,185],[/oil/i,218]];
+  function metricIngredient(line){const m=line.match(/^\s*(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*(cups?|c\.?|tablespoons?|tbsp\.?|tbs\.?|teaspoons?|tsp\.?|fluid ounces?|fl oz|ounces?|oz\.?|pounds?|lbs?\.?|grams?|g|kilograms?|kg|milliliters?|ml|liters?|l)\s*(.*)$/i);if(!m)return line;const q=quantityValue(m[1]),u=m[2].toLowerCase().replace(/\./g,''),rest=m[3];if(q===null)return line;const cup=/^(cups?|c)$/.test(u),tbsp=/^(tablespoons?|tbsp|tbs)$/.test(u),tsp=/^(teaspoons?|tsp)$/.test(u),floz=/^(fluid ounces?|fl oz)$/.test(u),oz=/^(ounces?|oz)$/.test(u),lb=/^(pounds?|lbs?)$/.test(u),g=/^(grams?|g)$/.test(u),kg=/^(kilograms?|kg)$/.test(u),ml=/^(milliliters?|ml)$/.test(u),l=/^(liters?|l)$/.test(u);if(measurementSystem==='metric'){if(cup){let d=240;for(const [re,v] of densityGramsPerCup)if(re.test(rest)){d=v;break;}return `${niceNumber(q*d)} ${d===240?'ml':'g'} ${rest}`;}if(tbsp)return `${niceNumber(q*15)} ml ${rest}`;if(tsp)return `${niceNumber(q*5)} ml ${rest}`;if(floz)return `${niceNumber(q*29.5735)} ml ${rest}`;if(oz)return `${niceNumber(q*28.3495)} g ${rest}`;if(lb)return `${niceNumber(q*453.592)} g ${rest}`;if(kg)return `${niceNumber(q*1000)} g ${rest}`;if(l)return `${niceNumber(q*1000)} ml ${rest}`;}else{if(g){const d=densityGramsPerCup.find(([re])=>re.test(rest));if(d)return `${niceNumber(q/d[1])} cups ${rest}`;return `${niceNumber(q/28.3495)} oz ${rest}`;}if(kg)return `${niceNumber(q*2.20462)} lb ${rest}`;if(ml){if(q>=240)return `${niceNumber(q/236.588)} cups ${rest}`;if(q>=15)return `${niceNumber(q/14.7868)} tbsp ${rest}`;return `${niceNumber(q/4.92892)} tsp ${rest}`;}if(l)return `${niceNumber(q*4.22675)} cups ${rest}`;}return line;}
+  function showDetail(id){const r=recipes.find(x=>x.id===id);if(!r)return;measurementSystem='us';const img=safeUrl(r.image_url),source=safeUrl(r.source_url);$('homeView').classList.add('hidden');$('editorView').classList.add('hidden');$('detailView').classList.remove('hidden');$('detailView').innerHTML=`<button class="back-link" id="detailBack">← Back to my recipes</button><div class="detail-hero">${img?`<img src="${escapeHtml(img)}" alt="${escapeHtml(r.name)}">`:'<span class="photo-placeholder">🍲</span>'}</div><p class="eyebrow">${escapeHtml(r.category||'OTHER')}</p><h2>${escapeHtml(r.name)}<span class="period">.</span></h2><p class="muted">${escapeHtml([r.prep_time&&'Prep '+r.prep_time,r.cook_time&&'Cook '+r.cook_time,r.servings].filter(Boolean).join(' · '))}</p><div class="detail-actions"><button class="button soft" id="detailFav">${r.is_favorite?'♥ Remove favorite':'♡ Add favorite'}</button><button class="button ghost" id="detailEdit">Edit recipe</button><button class="button ghost" id="detailDelete">Delete</button>${source?`<a class="source-link" href="${escapeHtml(source)}" target="_blank" rel="noopener">View original TikTok ↗</a>`:''}</div><div class="detail-columns"><div class="detail-box"><div class="ingredient-heading"><h3>Ingredients</h3><button class="button ghost measurement-toggle" id="measurementToggle" type="button">Switch to metric (g / ml)</button></div><p class="helper" id="measurementNote">Showing original US measurements.</p>${Number.parseFloat(r.servings)>0?`<div class="serving-scale" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 16px"><label for="servingTarget">Adjust servings</label><input id="servingTarget" type="number" min="1" step="1" value="${Math.max(1,Math.round(Number.parseFloat(r.servings)))}" style="width:82px;padding:8px;border:1px solid var(--line,#ddd);border-radius:8px"><span class="muted">Original: ${escapeHtml(r.servings)}</span></div>`:''}<ul id="scaledIngredients"></ul></div><div class="detail-box"><h3>Instructions</h3><ol>${(r.instructions||'No instructions added yet.').split(/\r?\n/).filter(Boolean).map(x=>`<li>${escapeHtml(x.replace(/^\d+[.)]\s*/,''))}</li>`).join('')}</ol></div></div>${r.notes?`<div class="detail-notes"><strong>My notes</strong><br>${escapeHtml(r.notes).replace(/\n/g,'<br>')}</div>`:''}`;$('detailBack').addEventListener('click',showHome);function renderIngredients(){const original=Number.parseFloat(r.servings),target=$('servingTarget')?Number.parseFloat($('servingTarget').value):original,ratio=Number.isFinite(original)&&original>0&&Number.isFinite(target)&&target>0?target/original:1;const lines=(r.ingredients||'No ingredients added yet.').split(/\r?\n/).filter(Boolean);$('scaledIngredients').innerHTML=lines.map(line=>{const scaled=scaledIngredient(line,ratio);return `<li>${escapeHtml(measurementSystem==='metric'?metricIngredient(scaled):scaled)}</li>`;}).join('');$('measurementToggle').textContent=measurementSystem==='us'?'Switch to metric (g / ml)':'Switch to US (cups / oz)';$('measurementNote').textContent=measurementSystem==='us'?'Showing US measurements.':'Metric conversions are estimates; cup-to-gram values depend on the ingredient.';}const servingInput=$('servingTarget');if(servingInput)servingInput.addEventListener('input',renderIngredients);$('measurementToggle').addEventListener('click',()=>{measurementSystem=measurementSystem==='us'?'metric':'us';renderIngredients();});renderIngredients();$('detailFav').addEventListener('click',async()=>{await toggleFavorite(id);showDetail(id);});$('detailEdit').addEventListener('click',()=>openEditor(r));$('detailDelete').addEventListener('click',()=>deleteRecipe(id));window.scrollTo(0,0);}
+  async function deleteRecipe(id){if(!confirm('Delete this recipe from your cookbook?'))return;const {error}=await supabase.from('recipes').delete().eq('id',id);if(error){toast(error.message);return;}toast('Recipe deleted.');await loadRecipes();showHome();}
+  function closeModal(){$('modalBackdrop').classList.add('hidden');}
+  function saveCategory(){const name=$('categoryName').value.trim();if(!name){toast('Enter a collection name.');return;}if(!customCategories.includes(name))customCategories.push(name);const option=document.createElement('option');option.textContent=name;$('recipeCategory').appendChild(option);$('recipeCategory').value=name;renderCategoryNav();closeModal();toast('Collection added. It will appear when you save a recipe in it.');}
+  init();
+})();
